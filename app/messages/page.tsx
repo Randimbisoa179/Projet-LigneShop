@@ -1,20 +1,38 @@
-// app/messages/page.tsx - VERSION COMPLÈTE AVEC CRUD
+// app/messages/page.tsx - VERSION COMPLÈTE CONNECTÉE À PRISMA
 'use client'
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
- 
+
+// Types adaptés à Prisma
+interface User {
+  id: string;
+  name: string;
+  email: string;
+  avatar?: string;
+  online?: boolean;
+  isAdmin?: boolean;
+  lastSeenAt?: string;
+}
+
 interface Message {
   id: string;
   content: string;
   sender: string;
   senderId: string;
+  senderAvatar?: string;
   timestamp: string;
   roomId: string;
   isEdited?: boolean;
   isDeleted?: boolean;
+  fileUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  contentType?: string;
+  reactions?: Array<{ emoji: string; user: User }>;
+  seen?: boolean;
 }
 
 interface Conversation {
@@ -23,8 +41,10 @@ interface Conversation {
   lastMessage?: string;
   lastMessageAt?: string;
   unreadCount: number;
-  isGroup?: boolean;
-  participants?: Array<{ userId: string; name: string }>;
+  isGroup: boolean;
+  participants: User[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export default function MessagesPage() {
@@ -32,133 +52,126 @@ export default function MessagesPage() {
   const router = useRouter();
   
   // États
-  const [conversations, setConversations] = useState<Conversation[]>([
-    { 
-      id: 'room1', 
-      name: 'Support LigneShop', 
-      lastMessage: 'Bonjour, comment puis-je vous aider ?', 
-      lastMessageAt: new Date(Date.now() - 600000).toISOString(),
-      unreadCount: 1,
-      isGroup: false,
-      participants: [{ userId: 'support1', name: 'Support' }]
-    },
-    { 
-      id: 'room2', 
-      name: 'Groupe Général', 
-      lastMessage: 'Bienvenue sur LigneShop !', 
-      lastMessageAt: new Date(Date.now() - 1200000).toISOString(),
-      unreadCount: 0,
-      isGroup: true,
-      participants: [
-        { userId: 'user1', name: 'Alice' },
-        { userId: 'user2', name: 'Bob' },
-        { userId: 'current', name: 'Vous' }
-      ]
-    },
-    { 
-      id: 'room3', 
-      name: 'Questions Produits', 
-      lastMessage: 'Quand sera-t-il disponible ?', 
-      lastMessageAt: new Date(Date.now() - 1800000).toISOString(),
-      unreadCount: 2,
-      isGroup: true,
-      participants: [
-        { userId: 'user3', name: 'Charlie' },
-        { userId: 'user4', name: 'Diana' }
-      ]
-    },
-  ]);
-  
-  const [activeRoom, setActiveRoom] = useState<string>('room1');
-  const [messages, setMessages] = useState<Message[]>([
-    { 
-      id: '1', 
-      content: 'Bonjour, comment puis-je vous aider ?', 
-      sender: 'Support', 
-      senderId: 'support1',
-      timestamp: new Date(Date.now() - 600000).toISOString(), 
-      roomId: 'room1' 
-    },
-    { 
-      id: '2', 
-      content: 'J\'ai une question sur ma commande #12345', 
-      sender: 'Vous', 
-      senderId: 'current',
-      timestamp: new Date(Date.now() - 300000).toISOString(), 
-      roomId: 'room1' 
-    },
-    { 
-      id: '3', 
-      content: 'Pouvez-vous me donner plus de détails ?', 
-      sender: 'Support', 
-      senderId: 'support1',
-      timestamp: new Date(Date.now() - 150000).toISOString(), 
-      roomId: 'room1' 
-    },
-  ]);
-  
-  // Messages pour les autres conversations
-  const allMessages = {
-    'room1': [
-      { id: '1', content: 'Bonjour, comment puis-je vous aider ?', sender: 'Support', senderId: 'support1', timestamp: new Date(Date.now() - 600000).toISOString(), roomId: 'room1' },
-      { id: '2', content: 'J\'ai une question sur ma commande', sender: 'Vous', senderId: 'current', timestamp: new Date(Date.now() - 300000).toISOString(), roomId: 'room1' },
-      { id: '3', content: 'Pouvez-vous me donner plus de détails ?', sender: 'Support', senderId: 'support1', timestamp: new Date(Date.now() - 150000).toISOString(), roomId: 'room1' },
-    ],
-    'room2': [
-      { id: '4', content: 'Bienvenue sur LigneShop !', sender: 'Admin', senderId: 'admin1', timestamp: new Date(Date.now() - 3600000).toISOString(), roomId: 'room2' },
-      { id: '5', content: 'Merci ! Je suis ravi de faire partie du groupe', sender: 'Alice', senderId: 'user1', timestamp: new Date(Date.now() - 3500000).toISOString(), roomId: 'room2' },
-      { id: '6', content: 'Quelles sont les nouveautés cette semaine ?', sender: 'Bob', senderId: 'user2', timestamp: new Date(Date.now() - 3400000).toISOString(), roomId: 'room2' },
-    ],
-    'room3': [
-      { id: '7', content: 'Quand le produit sera-t-il disponible ?', sender: 'Charlie', senderId: 'user3', timestamp: new Date(Date.now() - 4800000).toISOString(), roomId: 'room3' },
-      { id: '8', content: 'La sortie est prévue pour le mois prochain', sender: 'Support', senderId: 'support1', timestamp: new Date(Date.now() - 4700000).toISOString(), roomId: 'room3' },
-      { id: '9', content: 'Super ! J\'ai hâte de le tester', sender: 'Diana', senderId: 'user4', timestamp: new Date(Date.now() - 4600000).toISOString(), roomId: 'room3' },
-    ]
-  };
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [availableUsers, setAvailableUsers] = useState<User[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [activeRoom, setActiveRoom] = useState<string | null>(null);
   
   const [newMessage, setNewMessage] = useState('');
-  const [socketConnected, setSocketConnected] = useState(false);
-  const [creatingConversation, setCreatingConversation] = useState(false);
-  const [isTyping, setIsTyping] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(true); // Connecté par défaut pour les requêtes HTTP
+  const [loading, setLoading] = useState({
+    conversations: true,
+    messages: false,
+    users: false,
+    sending: false
+  });
+  
   const [searchTerm, setSearchTerm] = useState('');
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editMessageContent, setEditMessageContent] = useState('');
+  
   const [showConversationModal, setShowConversationModal] = useState(false);
   const [newConversationName, setNewConversationName] = useState('');
-  const [editingConversationId, setEditingConversationId] = useState<string | null>(null);
-  const [showDeleteModal, setShowDeleteModal] = useState<{type: 'message' | 'conversation', id: string} | null>(null);
+  const [newConversationUsers, setNewConversationUsers] = useState<string[]>([]);
+  
+  const [showDeleteModal, setShowDeleteModal] = useState<{type: 'message' | 'conversation', id: string, deleteForAll?: boolean} | null>(null);
+  const [showAddParticipantModal, setShowAddParticipantModal] = useState(false);
+  const [participantSearch, setParticipantSearch] = useState('');
+  const [showParticipantsList, setShowParticipantsList] = useState(false);
+  const [isTyping, setIsTyping] = useState(false);
   
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
+  const typingTimeoutRef = useRef<NodeJS.Timeout>();
 
-  // Simuler une connexion WebSocket
-  useEffect(() => {
-    console.log('🔄 Simulation connexion WebSocket...');
+  // Charger les conversations
+  const fetchConversations = useCallback(async () => {
+    if (!session?.user?.email) return;
     
-    const timer = setTimeout(() => {
-      console.log('✅ Connecté au chat (simulation)');
-      setSocketConnected(true);
-    }, 1000);
-
-    return () => clearTimeout(timer);
-  }, []);
+    setLoading(prev => ({ ...prev, conversations: true }));
+    
+    try {
+      const response = await fetch(`/api/conversations?search=${encodeURIComponent(searchTerm)}`);
+      const data = await response.json();
+      
+      if (data.success) {
+        setConversations(data.conversations);
+        
+        // Sélectionner la première conversation si aucune n'est active
+        if (!activeRoom && data.conversations.length > 0) {
+          setActiveRoom(data.conversations[0].id);
+        }
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors du chargement des conversations:', error);
+    } finally {
+      setLoading(prev => ({ ...prev, conversations: false }));
+    }
+  }, [session, searchTerm, activeRoom]);
 
   // Charger les messages de la conversation active
+  const fetchMessages = useCallback(async (conversationId: string) => {
+    if (!conversationId) return;
+    
+    setLoading(prev => ({ ...prev, messages: true }));
+    
+    try {
+      const response = await fetch(`/api/conversations/${conversationId}/messages`);
+      const data = await response.json();
+      
+      if (data.success) {
+        setMessages(data.messages);
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors du chargement des messages:', error);
+    } finally {
+      setLoading(prev => ({ ...prev, messages: false }));
+    }
+  }, []);
+
+  // Rechercher des utilisateurs
+  const searchUsers = useCallback(async (query: string, excludeConversationId?: string) => {
+    setLoading(prev => ({ ...prev, users: true }));
+    
+    try {
+      const url = `/api/users/search?q=${encodeURIComponent(query)}${excludeConversationId ? `&excludeConversationId=${excludeConversationId}` : ''}`;
+      const response = await fetch(url);
+      const data = await response.json();
+      
+      if (data.success) {
+        setAvailableUsers(data.users);
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors de la recherche d\'utilisateurs:', error);
+    } finally {
+      setLoading(prev => ({ ...prev, users: false }));
+    }
+  }, []);
+
+  // Effets
+  useEffect(() => {
+    if (session?.user?.email) {
+      fetchConversations();
+    }
+  }, [session, fetchConversations]);
+
   useEffect(() => {
     if (activeRoom) {
-      const roomMessages = allMessages[activeRoom as keyof typeof allMessages] || [];
-      setMessages(roomMessages);
-      
-      // Marquer comme lu
-      setConversations(prev => 
-        prev.map(conv => 
-          conv.id === activeRoom 
-            ? { ...conv, unreadCount: 0 }
-            : conv
-        )
-      );
+      fetchMessages(activeRoom);
     }
-  }, [activeRoom]);
+  }, [activeRoom, fetchMessages]);
+
+  useEffect(() => {
+    if (showAddParticipantModal || showConversationModal) {
+      searchUsers(participantSearch, activeRoom || undefined);
+    }
+  }, [participantSearch, showAddParticipantModal, showConversationModal, activeRoom, searchUsers]);
 
   // Scroll vers le bas des messages
   const scrollToBottom = useCallback(() => {
@@ -171,253 +184,359 @@ export default function MessagesPage() {
     scrollToBottom();
   }, [messages, scrollToBottom]);
 
-  // CRUD DES MESSAGES
+  // Simuler le typing indicator
+  useEffect(() => {
+    if (isTyping) {
+      const timer = setTimeout(() => {
+        setIsTyping(false);
+      }, 2000);
+      
+      return () => clearTimeout(timer);
+    }
+  }, [isTyping]);
 
-  // Créer (envoyer) un message
-  const handleSendMessage = useCallback((e: React.FormEvent) => {
+  // Fonctions CRUD
+
+  const handleSendMessage = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!newMessage.trim() || !activeRoom || !session?.user?.name) {
-      console.log('❌ Message vide ou non connecté');
+    if (!newMessage.trim() || !activeRoom || !session?.user?.email || loading.sending) {
       return;
     }
     
-    console.log('🚀 Envoi message:', newMessage);
+    setLoading(prev => ({ ...prev, sending: true }));
     
-    // Créer le message
-    const newMessageObj: Message = {
-      id: Date.now().toString(),
-      content: newMessage,
-      sender: session.user.name || 'Vous',
-      senderId: 'current',
-      timestamp: new Date().toISOString(),
-      roomId: activeRoom
-    };
-    
-    // Ajouter aux messages
-    setMessages(prev => [...prev, newMessageObj]);
-    setNewMessage('');
-    
-    // Mettre à jour la conversation
-    setConversations(prev => 
-      prev.map(conv => 
-        conv.id === activeRoom 
-          ? { 
-              ...conv, 
-              lastMessage: newMessage,
-              lastMessageAt: new Date().toISOString(),
-              unreadCount: 0
+    try {
+      const response = await fetch(`/api/conversations/${activeRoom}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: newMessage })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Ajouter le nouveau message localement
+        setMessages(prev => [...prev, data.message]);
+        setNewMessage('');
+        
+        // Mettre à jour la liste des conversations
+        fetchConversations();
+        
+        // Simuler une réponse automatique pour le support
+        if (activeRoom.includes('support')) {
+          setIsTyping(true);
+          setTimeout(async () => {
+            const autoResponse = await fetch(`/api/conversations/${activeRoom}/messages`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ 
+                content: 'Merci pour votre message ! Notre équipe vous répondra dans les plus brefs délais.' 
+              })
+            });
+            
+            const responseData = await autoResponse.json();
+            if (responseData.success) {
+              setMessages(prev => [...prev, responseData.message]);
+              fetchConversations();
             }
-          : conv
-      )
-    );
-    
-    // Simuler une réponse automatique après 2 secondes
-    if (activeRoom === 'room1') {
-      setIsTyping(true);
-      setTimeout(() => {
-        const autoReply: Message = {
-          id: (Date.now() + 1).toString(),
-          content: 'Merci pour votre message ! Notre équipe support vous répondra dans les plus brefs délais.',
-          sender: 'Support',
-          senderId: 'support1',
-          timestamp: new Date().toISOString(),
-          roomId: activeRoom
-        };
-        setMessages(prev => [...prev, autoReply]);
-        setIsTyping(false);
-      }, 2000);
+            setIsTyping(false);
+          }, 1500);
+        }
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors de l\'envoi du message:', error);
+    } finally {
+      setLoading(prev => ({ ...prev, sending: false }));
     }
-    
-  }, [newMessage, activeRoom, session]);
+  }, [newMessage, activeRoom, session, loading.sending, fetchConversations]);
 
-  // Lire (sélectionner) une conversation
   const handleSelectConversation = useCallback((conversationId: string) => {
     setActiveRoom(conversationId);
     setEditingMessageId(null);
+    setShowParticipantsList(false);
   }, []);
 
-  // Mettre à jour (éditer) un message
-  const handleEditMessage = useCallback((messageId: string, currentContent: string) => {
-    setEditingMessageId(messageId);
-    setEditMessageContent(currentContent);
+  const handleCreateConversation = useCallback(async () => {
+    if (newConversationUsers.length === 0) return;
     
-    // Focus sur l'input après un petit délai
-    setTimeout(() => {
-      editInputRef.current?.focus();
-    }, 100);
-  }, []);
-
-  const handleSaveEdit = useCallback((messageId: string) => {
-    if (!editMessageContent.trim()) return;
+    setLoading(prev => ({ ...prev, sending: true }));
     
-    setMessages(prev => 
-      prev.map(msg => 
-        msg.id === messageId 
-          ? { ...msg, content: editMessageContent, isEdited: true }
-          : msg
-      )
-    );
-    
-    setEditingMessageId(null);
-    setEditMessageContent('');
-    
-    // Mettre à jour le dernier message de la conversation si nécessaire
-    const editedMessage = messages.find(msg => msg.id === messageId);
-    if (editedMessage && activeRoom === editedMessage.roomId) {
-      setConversations(prev => 
-        prev.map(conv => 
-          conv.id === activeRoom 
-            ? { ...conv, lastMessage: editMessageContent }
-            : conv
-        )
-      );
-    }
-  }, [editMessageContent, messages, activeRoom]);
-
-  const handleCancelEdit = useCallback(() => {
-    setEditingMessageId(null);
-    setEditMessageContent('');
-  }, []);
-
-  // Supprimer un message
-  const handleDeleteMessage = useCallback((messageId: string) => {
-    const messageToDelete = messages.find(msg => msg.id === messageId);
-    
-    setMessages(prev => 
-      prev.map(msg => 
-        msg.id === messageId 
-          ? { ...msg, content: 'Ce message a été supprimé', isDeleted: true }
-          : msg
-      )
-    );
-    
-    // Si c'était le dernier message, mettre à jour la conversation
-    if (messageToDelete && messages[messages.length - 1].id === messageId) {
-      const previousMessage = messages[messages.length - 2];
-      setConversations(prev => 
-        prev.map(conv => 
-          conv.id === activeRoom 
-            ? { 
-                ...conv, 
-                lastMessage: previousMessage?.content || 'Aucun message',
-                lastMessageAt: previousMessage?.timestamp || conv.lastMessageAt
-              }
-            : conv
-        )
-      );
-    }
-    
-    setShowDeleteModal(null);
-  }, [messages, activeRoom]);
-
-  // CRUD DES CONVERSATIONS
-
-  // Créer une conversation
-  const handleCreateConversation = useCallback(() => {
-    if (!newConversationName.trim()) return;
-    
-    setCreatingConversation(true);
-    
-    setTimeout(() => {
-      const newConversation: Conversation = {
-        id: `conv_${Date.now()}`,
-        name: newConversationName,
-        unreadCount: 0,
-        isGroup: false,
-        participants: [{ userId: 'current', name: session?.user?.name || 'Vous' }]
-      };
+    try {
+      const response = await fetch('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newConversationName.trim() || null,
+          participantIds: newConversationUsers
+        })
+      });
       
-      // Ajouter à la liste
-      setConversations(prev => [newConversation, ...prev]);
+      const data = await response.json();
       
-      // Créer un stockage pour ses messages
-      allMessages[newConversation.id as keyof typeof allMessages] = [];
-      
-      // Sélectionner la nouvelle conversation
-      setActiveRoom(newConversation.id);
-      
-      // Ajouter un message de bienvenue
-      const welcomeMessage: Message = {
-        id: `welcome_${Date.now()}`,
-        content: 'Bonjour ! Vous pouvez commencer à discuter ici.',
-        sender: 'Système',
-        senderId: 'system',
-        timestamp: new Date().toISOString(),
-        roomId: newConversation.id
-      };
-      
-      setMessages([welcomeMessage]);
-      allMessages[newConversation.id as keyof typeof allMessages].push(welcomeMessage);
-      
-      setCreatingConversation(false);
-      setNewConversationName('');
-      setShowConversationModal(false);
-      
-      console.log(`✅ Conversation créée: ${newConversation.name}`);
-      
-    }, 800);
-  }, [newConversationName, session?.user?.name]);
-
-  // Mettre à jour (renommer) une conversation
-  const handleRenameConversation = useCallback((conversationId: string, newName: string) => {
-    if (!newName.trim()) return;
-    
-    setConversations(prev => 
-      prev.map(conv => 
-        conv.id === conversationId 
-          ? { ...conv, name: newName }
-          : conv
-      )
-    );
-    
-    setEditingConversationId(null);
-  }, []);
-
-  // Supprimer une conversation
-  const handleDeleteConversation = useCallback((conversationId: string) => {
-    // Supprimer la conversation
-    setConversations(prev => prev.filter(conv => conv.id !== conversationId));
-    
-    // Si c'était la conversation active, sélectionner la première disponible
-    if (activeRoom === conversationId) {
-      const remainingConversations = conversations.filter(conv => conv.id !== conversationId);
-      if (remainingConversations.length > 0) {
-        setActiveRoom(remainingConversations[0].id);
+      if (data.success) {
+        // Ajouter la nouvelle conversation
+        setConversations(prev => [data.conversation, ...prev]);
+        setActiveRoom(data.conversation.id);
+        
+        // Réinitialiser le formulaire
+        setNewConversationName('');
+        setNewConversationUsers([]);
+        setShowConversationModal(false);
+        setParticipantSearch('');
+        
+        // Charger les messages de la nouvelle conversation
+        fetchMessages(data.conversation.id);
       } else {
-        setActiveRoom('');
+        console.error('Erreur API:', data.error);
       }
+    } catch (error) {
+      console.error('Erreur lors de la création de conversation:', error);
+    } finally {
+      setLoading(prev => ({ ...prev, sending: false }));
     }
+  }, [newConversationName, newConversationUsers, fetchMessages]);
+
+  const handleAddParticipant = useCallback(async (userId: string) => {
+    if (!activeRoom) return;
     
-    // Supprimer ses messages
-    delete allMessages[conversationId as keyof typeof allMessages];
+    setLoading(prev => ({ ...prev, sending: true }));
     
-    setShowDeleteModal(null);
+    try {
+      const response = await fetch(`/api/conversations/${activeRoom}/participants`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Mettre à jour localement
+        const user = availableUsers.find(u => u.id === userId);
+        if (user) {
+          setConversations(prev => prev.map(conv => 
+            conv.id === activeRoom
+              ? {
+                  ...conv,
+                  participants: [...conv.participants, user],
+                  isGroup: true
+                }
+              : conv
+          ));
+          
+          // Ajouter un message système
+          const systemMessage: Message = {
+            id: `sys_${Date.now()}`,
+            content: `${user.name} a rejoint la conversation`,
+            sender: 'Système',
+            senderId: 'system',
+            timestamp: new Date().toISOString(),
+            roomId: activeRoom
+          };
+          
+          setMessages(prev => [...prev, systemMessage]);
+        }
+        
+        setShowAddParticipantModal(false);
+        setParticipantSearch('');
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors de l\'ajout du participant:', error);
+    } finally {
+      setLoading(prev => ({ ...prev, sending: false }));
+    }
+  }, [activeRoom, availableUsers]);
+
+  const handleEditMessage = useCallback(async (messageId: string) => {
+    if (!editMessageContent.trim() || !activeRoom) return;
+    
+    setLoading(prev => ({ ...prev, sending: true }));
+    
+    try {
+      const response = await fetch(`/api/messages/${messageId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: editMessageContent })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Mettre à jour localement
+        setMessages(prev => prev.map(msg => 
+          msg.id === messageId 
+            ? { ...msg, content: editMessageContent, isEdited: true }
+            : msg
+        ));
+        
+        // Mettre à jour la conversation si c'était le dernier message
+        const updatedMessage = messages.find(msg => msg.id === messageId);
+        if (updatedMessage && messages[messages.length - 1]?.id === messageId) {
+          fetchConversations();
+        }
+        
+        setEditingMessageId(null);
+        setEditMessageContent('');
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors de la modification du message:', error);
+    } finally {
+      setLoading(prev => ({ ...prev, sending: false }));
+    }
+  }, [editMessageContent, activeRoom, messages, fetchConversations]);
+
+  const handleDeleteMessage = useCallback(async (messageId: string, deleteForAll: boolean = false) => {
+    if (!activeRoom) return;
+    
+    try {
+      const response = await fetch(`/api/messages/${messageId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deleteForAll })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Mettre à jour localement
+        setMessages(prev => prev.map(msg => 
+          msg.id === messageId 
+            ? { ...msg, content: 'Ce message a été supprimé', isDeleted: true }
+            : msg
+        ));
+        
+        // Mettre à jour la conversation si c'était le dernier message
+        const deletedMessage = messages.find(msg => msg.id === messageId);
+        if (deletedMessage && messages[messages.length - 1]?.id === messageId) {
+          fetchConversations();
+        }
+        
+        setShowDeleteModal(null);
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors de la suppression du message:', error);
+    }
+  }, [activeRoom, messages, fetchConversations]);
+
+  const handleDeleteConversation = useCallback(async (conversationId: string) => {
+    try {
+      const response = await fetch(`/api/conversations/${conversationId}`, {
+        method: 'DELETE'
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Supprimer localement
+        setConversations(prev => prev.filter(conv => conv.id !== conversationId));
+        
+        // Si c'était la conversation active, sélectionner une autre
+        if (activeRoom === conversationId) {
+          const remaining = conversations.filter(conv => conv.id !== conversationId);
+          setActiveRoom(remaining.length > 0 ? remaining[0].id : null);
+        }
+        
+        setShowDeleteModal(null);
+      } else {
+        console.error('Erreur API:', data.error);
+      }
+    } catch (error) {
+      console.error('Erreur lors de la suppression de conversation:', error);
+    }
   }, [activeRoom, conversations]);
 
-  // Filtrer les conversations par recherche
-  const filteredConversations = conversations.filter(conv => {
-    if (!searchTerm.trim()) return true;
-    const term = searchTerm.toLowerCase();
-    return (
-      conv.name.toLowerCase().includes(term) ||
-      conv.lastMessage?.toLowerCase().includes(term) ||
-      conv.participants?.some(p => p.name.toLowerCase().includes(term))
-    );
-  });
-
-  // Reconnecter manuellement
-  const handleReconnect = useCallback(() => {
-    console.log('🔌 Tentative de reconnexion...');
-    setSocketConnected(false);
+  const handleRenameConversation = useCallback(async (conversationId: string, newName: string) => {
+    if (!newName.trim()) return;
     
-    setTimeout(() => {
-      setSocketConnected(true);
-      console.log('✅ Reconnecté !');
-    }, 1000);
+    try {
+      const response = await fetch(`/api/conversations/${conversationId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newName })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Mettre à jour localement
+        setConversations(prev => prev.map(conv => 
+          conv.id === conversationId 
+            ? { ...conv, name: newName }
+            : conv
+        ));
+      }
+    } catch (error) {
+      console.error('Erreur lors du renommage de la conversation:', error);
+    }
   }, []);
 
-  // Formatage
+  const toggleUserInNewConversation = useCallback((userId: string) => {
+    setNewConversationUsers(prev => 
+      prev.includes(userId) 
+        ? prev.filter(id => id !== userId)
+        : [...prev, userId]
+    );
+  }, []);
+
+  const handleRemoveParticipant = useCallback(async (userId: string) => {
+    if (!activeRoom) return;
+    
+    // Ne pas permettre de se retirer soi-même
+    if (userId === session?.user?.id) {
+      alert("Vous ne pouvez pas vous retirer de la conversation");
+      return;
+    }
+    
+    if (!confirm("Retirer cet utilisateur de la conversation ?")) return;
+    
+    try {
+      const response = await fetch(`/api/conversations/${activeRoom}/participants/${userId}`, {
+        method: 'DELETE'
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Mettre à jour localement
+        setConversations(prev => prev.map(conv => 
+          conv.id === activeRoom
+            ? {
+                ...conv,
+                participants: conv.participants.filter(p => p.id !== userId)
+              }
+            : conv
+        ));
+        
+        // Ajouter un message système
+        const participant = conversations.find(c => c.id === activeRoom)?.participants.find(p => p.id === userId);
+        if (participant) {
+          const systemMessage: Message = {
+            id: `sys_${Date.now()}`,
+            content: `${participant.name} a quitté la conversation`,
+            sender: 'Système',
+            senderId: 'system',
+            timestamp: new Date().toISOString(),
+            roomId: activeRoom
+          };
+          
+          setMessages(prev => [...prev, systemMessage]);
+        }
+      }
+    } catch (error) {
+      console.error('Erreur lors du retrait du participant:', error);
+    }
+  }, [activeRoom, session, conversations]);
+
+  // Fonctions utilitaires
   const formatTime = (timestamp: string) => {
     const date = new Date(timestamp);
     return date.toLocaleTimeString('fr-FR', { 
@@ -438,6 +557,20 @@ export default function MessagesPage() {
     return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   };
 
+  // Filtrer les conversations par recherche
+  const filteredConversations = conversations.filter(conv => {
+    if (!searchTerm.trim()) return true;
+    const term = searchTerm.toLowerCase();
+    return (
+      conv.name?.toLowerCase().includes(term) ||
+      conv.lastMessage?.toLowerCase().includes(term) ||
+      conv.participants?.some(p => 
+        p.name.toLowerCase().includes(term) ||
+        p.email.toLowerCase().includes(term)
+      )
+    );
+  });
+
   // Grouper les messages par date
   const groupedMessages = messages.reduce((groups: { [key: string]: Message[] }, message) => {
     const date = formatDate(message.timestamp);
@@ -448,6 +581,9 @@ export default function MessagesPage() {
     return groups;
   }, {});
 
+  const activeConversation = conversations.find(c => c.id === activeRoom);
+
+  // Rendu conditionnel
   if (status === 'loading') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -464,8 +600,6 @@ export default function MessagesPage() {
     return null;
   }
 
-  const activeConversation = conversations.find(c => c.id === activeRoom);
-
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Modal suppression */}
@@ -477,7 +611,7 @@ export default function MessagesPage() {
             </h3>
             <p className="text-gray-600 mb-6">
               {showDeleteModal.type === 'message' 
-                ? 'Voulez-vous vraiment supprimer ce message ? Cette action est irréversible.'
+                ? `Voulez-vous vraiment ${showDeleteModal.deleteForAll ? 'supprimer ce message pour tous' : 'supprimer ce message'} ?`
                 : 'Voulez-vous vraiment supprimer cette conversation ? Tous les messages seront perdus.'}
             </p>
             <div className="flex justify-end space-x-3">
@@ -490,7 +624,7 @@ export default function MessagesPage() {
               <button
                 onClick={() => {
                   if (showDeleteModal.type === 'message') {
-                    handleDeleteMessage(showDeleteModal.id);
+                    handleDeleteMessage(showDeleteModal.id, showDeleteModal.deleteForAll);
                   } else {
                     handleDeleteConversation(showDeleteModal.id);
                   }
@@ -511,9 +645,10 @@ export default function MessagesPage() {
             <h3 className="text-lg font-semibold text-gray-900 mb-4">
               Créer une nouvelle conversation
             </h3>
-            <div className="mb-6">
+            
+            <div className="mb-4">
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Nom de la conversation
+                Nom de la conversation (optionnel)
               </label>
               <input
                 type="text"
@@ -524,11 +659,76 @@ export default function MessagesPage() {
                 autoFocus
               />
             </div>
+
+            <div className="mb-6">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Ajouter des participants *
+              </label>
+              <input
+                type="text"
+                value={participantSearch}
+                onChange={(e) => setParticipantSearch(e.target.value)}
+                placeholder="Rechercher des utilisateurs..."
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 mb-3"
+              />
+              <div className="max-h-48 overflow-y-auto border rounded-lg p-2">
+                {loading.users ? (
+                  <div className="text-center py-4">
+                    <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-indigo-600 mx-auto"></div>
+                  </div>
+                ) : availableUsers.length === 0 ? (
+                  <p className="text-center text-gray-500 py-4">
+                    Aucun utilisateur trouvé
+                  </p>
+                ) : (
+                  availableUsers.map(user => (
+                    <div
+                      key={user.id}
+                      className="flex items-center justify-between p-2 hover:bg-gray-50 rounded"
+                    >
+                      <div className="flex items-center">
+                        <div className="relative">
+                          <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center">
+                            {user.avatar ? (
+                              <img src={user.avatar} alt={user.name} className="w-8 h-8 rounded-full" />
+                            ) : (
+                              <span className="text-indigo-600 text-sm font-semibold">
+                                {user.name.charAt(0)}
+                              </span>
+                            )}
+                          </div>
+                          <div className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-white ${
+                            user.online ? 'bg-green-500' : 'bg-gray-400'
+                          }`} />
+                        </div>
+                        <div className="ml-3">
+                          <p className="text-sm font-medium text-gray-900">{user.name}</p>
+                          <p className="text-xs text-gray-500">{user.email}</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => toggleUserInNewConversation(user.id)}
+                        className={`px-3 py-1 rounded text-sm ${
+                          newConversationUsers.includes(user.id)
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                        }`}
+                      >
+                        {newConversationUsers.includes(user.id) ? '✓ Ajouté' : 'Ajouter'}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
             <div className="flex justify-end space-x-3">
               <button
                 onClick={() => {
                   setShowConversationModal(false);
                   setNewConversationName('');
+                  setNewConversationUsers([]);
+                  setParticipantSearch('');
                 }}
                 className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50"
               >
@@ -536,23 +736,102 @@ export default function MessagesPage() {
               </button>
               <button
                 onClick={handleCreateConversation}
-                disabled={!newConversationName.trim() || creatingConversation}
+                disabled={newConversationUsers.length === 0 || loading.sending}
                 className={`px-4 py-2 rounded-lg ${
-                  !newConversationName.trim() || creatingConversation
+                  newConversationUsers.length === 0 || loading.sending
                     ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                     : 'bg-indigo-600 text-white hover:bg-indigo-700'
                 }`}
               >
-                {creatingConversation ? 'Création...' : 'Créer'}
+                {loading.sending ? 'Création...' : 'Créer'}
               </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* Modal ajout participant */}
+      {showAddParticipantModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">
+              Ajouter un participant
+            </h3>
+            
+            <div className="mb-4">
+              <input
+                type="text"
+                value={participantSearch}
+                onChange={(e) => setParticipantSearch(e.target.value)}
+                placeholder="Rechercher un utilisateur..."
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                autoFocus
+              />
+            </div>
+            
+            <div className="max-h-60 overflow-y-auto mb-6">
+              {loading.users ? (
+                <div className="text-center py-4">
+                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-indigo-600 mx-auto"></div>
+                </div>
+              ) : availableUsers.length === 0 ? (
+                <p className="text-center text-gray-500 py-4">
+                  Tous les utilisateurs sont déjà dans cette conversation
+                </p>
+              ) : (
+                availableUsers.map(user => (
+                  <div
+                    key={user.id}
+                    className="flex items-center justify-between p-3 hover:bg-gray-50 rounded-lg"
+                  >
+                    <div className="flex items-center">
+                      <div className="relative">
+                        <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center">
+                          {user.avatar ? (
+                            <img src={user.avatar} alt={user.name} className="w-10 h-10 rounded-full" />
+                          ) : (
+                            <span className="text-indigo-600 font-semibold">
+                              {user.name.charAt(0)}
+                            </span>
+                          )}
+                        </div>
+                        <div className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
+                          user.online ? 'bg-green-500' : 'bg-gray-400'
+                        }`} />
+                      </div>
+                      <div className="ml-3">
+                        <p className="text-sm font-medium text-gray-900">{user.name}</p>
+                        <p className="text-xs text-gray-500">{user.email}</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleAddParticipant(user.id)}
+                      disabled={loading.sending}
+                      className="px-3 py-1.5 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {loading.sending ? 'Ajout...' : 'Ajouter'}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+            
+            <div className="flex justify-end">
+              <button
+                onClick={() => {
+                  setShowAddParticipantModal(false);
+                  setParticipantSearch('');
+                }}
+                className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="max-w-7xl mx-auto">
-      
         <div className="flex h-screen">
           {/* Sidebar */}
           <div className="w-80 border-r bg-white flex flex-col shadow-lg">
@@ -573,7 +852,7 @@ export default function MessagesPage() {
                 <div className="relative">
                   <input
                     type="text"
-                    placeholder="Rechercher..."
+                    placeholder="Rechercher conversations..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -598,7 +877,12 @@ export default function MessagesPage() {
 
             {/* Liste des conversations */}
             <div className="flex-1 overflow-y-auto">
-              {filteredConversations.length === 0 ? (
+              {loading.conversations ? (
+                <div className="p-6 text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-4"></div>
+                  <p className="text-gray-600">Chargement des conversations...</p>
+                </div>
+              ) : filteredConversations.length === 0 ? (
                 <div className="p-6 text-center">
                   <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-100 flex items-center justify-center">
                     <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -617,6 +901,10 @@ export default function MessagesPage() {
                 <div className="divide-y">
                   {filteredConversations.map((conv) => {
                     const isActive = activeRoom === conv.id;
+                    const otherParticipants = conv.participants.filter(p => p.id !== session.user?.id);
+                    const displayName = conv.name || (otherParticipants.length === 1 
+                      ? otherParticipants[0].name 
+                      : otherParticipants.map(p => p.name).join(', '));
                     
                     return (
                       <div
@@ -628,40 +916,40 @@ export default function MessagesPage() {
                             <div className={`w-12 h-12 rounded-full flex items-center justify-center ${
                               conv.isGroup ? 'bg-purple-100' : 'bg-indigo-100'
                             }`}>
-                              <span className={`font-semibold ${
-                                conv.isGroup ? 'text-purple-600' : 'text-indigo-600'
-                              }`}>
-                                {conv.name.charAt(0)}
-                              </span>
+                              {conv.isGroup ? (
+                                <span className="text-purple-600 font-semibold">
+                                  {displayName.charAt(0)}
+                                </span>
+                              ) : otherParticipants[0]?.avatar ? (
+                                <img 
+                                  src={otherParticipants[0].avatar} 
+                                  alt={otherParticipants[0].name}
+                                  className="w-12 h-12 rounded-full"
+                                />
+                              ) : (
+                                <span className="text-indigo-600 font-semibold">
+                                  {displayName.charAt(0)}
+                                </span>
+                              )}
                             </div>
                             
                             <div className="ml-4 flex-1 min-w-0">
                               <div className="flex justify-between items-start">
-                                {editingConversationId === conv.id ? (
-                                  <input
-                                    type="text"
-                                    defaultValue={conv.name}
-                                    onBlur={(e) => handleRenameConversation(conv.id, e.target.value)}
-                                    onKeyPress={(e) => {
-                                      if (e.key === 'Enter') {
-                                        handleRenameConversation(conv.id, e.currentTarget.value);
-                                      }
-                                    }}
-                                    className="text-sm font-semibold border-b border-gray-300 focus:outline-none focus:border-indigo-500"
-                                    autoFocus
-                                  />
-                                ) : (
-                                  <button
-                                    onClick={() => handleSelectConversation(conv.id)}
-                                    className="text-left"
-                                  >
-                                    <h3 className={`font-semibold truncate ${
-                                      isActive ? 'text-indigo-700' : 'text-gray-900'
-                                    }`}>
-                                      {conv.name}
-                                    </h3>
-                                  </button>
-                                )}
+                                <button
+                                  onClick={() => handleSelectConversation(conv.id)}
+                                  className="text-left"
+                                >
+                                  <h3 className={`font-semibold truncate ${
+                                    isActive ? 'text-indigo-700' : 'text-gray-900'
+                                  }`}>
+                                    {displayName}
+                                    {conv.isGroup && (
+                                      <span className="ml-1 text-xs text-gray-500 font-normal">
+                                        ({conv.participants.length})
+                                      </span>
+                                    )}
+                                  </h3>
+                                </button>
                                 
                                 <div className="flex items-center space-x-1">
                                   {conv.lastMessageAt && (
@@ -691,7 +979,8 @@ export default function MessagesPage() {
                                 
                                 <div className="flex items-center justify-between mt-1">
                                   <span className="text-xs text-gray-400">
-                                    {conv.participants?.length || 1} participant{conv.participants?.length !== 1 ? 's' : ''}
+                                    {conv.participants.slice(0, 3).map(p => p.name.split(' ')[0]).join(', ')}
+                                    {conv.participants.length > 3 && '...'}
                                   </span>
                                   {conv.unreadCount > 0 && !isActive && (
                                     <span className="bg-indigo-600 text-white text-xs font-bold rounded-full h-5 w-5 flex items-center justify-center">
@@ -715,9 +1004,17 @@ export default function MessagesPage() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center">
                   <div className="w-10 h-10 rounded-full bg-indigo-100 border-2 border-indigo-200 flex items-center justify-center">
-                    <span className="text-indigo-600 font-semibold">
-                      {session.user?.name?.charAt(0) || 'U'}
-                    </span>
+                    {session.user?.image ? (
+                      <img 
+                        src={session.user.image} 
+                        alt={session.user.name || 'Utilisateur'}
+                        className="w-10 h-10 rounded-full"
+                      />
+                    ) : (
+                      <span className="text-indigo-600 font-semibold">
+                        {session.user?.name?.charAt(0) || 'U'}
+                      </span>
+                    )}
                   </div>
                   <div className="ml-3">
                     <p className="text-sm font-medium text-gray-900">
@@ -737,7 +1034,36 @@ export default function MessagesPage() {
 
           {/* Zone de chat */}
           <div className="flex-1 flex flex-col">
-            {activeRoom && activeConversation ? (
+            {!activeRoom ? (
+              <div className="flex-1 flex items-center justify-center bg-gray-50">
+                <div className="text-center max-w-md">
+                  <div className="w-24 h-24 mx-auto mb-6 rounded-full bg-gradient-to-br from-indigo-100 to-purple-100 flex items-center justify-center">
+                    <svg className="w-12 h-12 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                    </svg>
+                  </div>
+                  <h2 className="text-2xl font-bold text-gray-900 mb-3">
+                    Sélectionnez une conversation
+                  </h2>
+                  <p className="text-gray-600 mb-6">
+                    Créez ou sélectionnez une conversation pour commencer à discuter.
+                  </p>
+                  <button
+                    onClick={() => setShowConversationModal(true)}
+                    className="w-full bg-indigo-600 text-white py-3 rounded-lg hover:bg-indigo-700 transition duration-200 font-medium"
+                  >
+                    Créer une conversation
+                  </button>
+                </div>
+              </div>
+            ) : !activeConversation ? (
+              <div className="flex-1 flex items-center justify-center bg-gray-50">
+                <div className="text-center">
+                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
+                  <p className="text-gray-600">Chargement de la conversation...</p>
+                </div>
+              </div>
+            ) : (
               <>
                 {/* En-tête de conversation */}
                 <div className="bg-white border-b px-6 py-4 shadow-sm">
@@ -746,27 +1072,123 @@ export default function MessagesPage() {
                       <div className={`w-12 h-12 rounded-full flex items-center justify-center ${
                         activeConversation.isGroup ? 'bg-purple-100' : 'bg-indigo-100'
                       }`}>
-                        <span className={`font-semibold text-xl ${
-                          activeConversation.isGroup ? 'text-purple-600' : 'text-indigo-600'
-                        }`}>
-                          {activeConversation.name?.charAt(0) || 'C'}
-                        </span>
+                        {activeConversation.isGroup ? (
+                          <span className="text-purple-600 font-semibold text-xl">
+                            {activeConversation.name?.charAt(0) || activeConversation.participants[0]?.name?.charAt(0) || 'C'}
+                          </span>
+                        ) : activeConversation.participants.find(p => p.id !== session.user?.id)?.avatar ? (
+                          <img 
+                            src={activeConversation.participants.find(p => p.id !== session.user?.id)?.avatar} 
+                            alt={activeConversation.participants.find(p => p.id !== session.user?.id)?.name}
+                            className="w-12 h-12 rounded-full"
+                          />
+                        ) : (
+                          <span className="text-indigo-600 font-semibold text-xl">
+                            {activeConversation.name?.charAt(0) || activeConversation.participants.find(p => p.id !== session.user?.id)?.name?.charAt(0) || 'C'}
+                          </span>
+                        )}
                       </div>
                       <div className="ml-4">
                         <div className="flex items-center">
                           <h2 className="text-lg font-semibold text-gray-900">
-                            {activeConversation.name}
+                            {activeConversation.name || activeConversation.participants.filter(p => p.id !== session.user?.id).map(p => p.name).join(', ')}
+                            {activeConversation.isGroup && (
+                              <span className="ml-2 text-xs text-gray-500 font-normal">
+                                Groupe • {activeConversation.participants.length} participants
+                              </span>
+                            )}
                           </h2>
+                          {activeConversation.isGroup && (
+                            <>
+                              <button
+                                onClick={() => {
+                                  const newName = prompt('Nouveau nom de la conversation:', activeConversation.name || '');
+                                  if (newName !== null) {
+                                    handleRenameConversation(activeConversation.id, newName);
+                                  }
+                                }}
+                                className="ml-2 text-gray-400 hover:text-indigo-600"
+                                title="Renommer"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                </svg>
+                              </button>
+                              <button
+                                onClick={() => setShowAddParticipantModal(true)}
+                                className="ml-2 text-gray-400 hover:text-indigo-600"
+                                title="Ajouter un participant"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
+                                </svg>
+                              </button>
+                            </>
+                          )}
                           <button
-                            onClick={() => setEditingConversationId(activeConversation.id)}
+                            onClick={() => setShowParticipantsList(!showParticipantsList)}
                             className="ml-2 text-gray-400 hover:text-indigo-600"
-                            title="Renommer"
+                            title="Voir les participants"
                           >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
                             </svg>
                           </button>
                         </div>
+                        
+                        {/* Liste des participants (expandable) */}
+                        {showParticipantsList && activeConversation.participants && (
+                          <div className="mt-3 p-3 bg-gray-50 rounded-lg">
+                            <div className="flex items-center justify-between mb-2">
+                              <h4 className="text-sm font-medium text-gray-700">Participants ({activeConversation.participants.length})</h4>
+                              {activeConversation.isGroup && (
+                                <button
+                                  onClick={() => setShowAddParticipantModal(true)}
+                                  className="text-xs text-indigo-600 hover:text-indigo-700"
+                                >
+                                  + Ajouter
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {activeConversation.participants.map((participant) => (
+                                <div
+                                  key={participant.id}
+                                  className="flex items-center bg-white px-3 py-1.5 rounded-full text-sm border shadow-sm"
+                                >
+                                  {participant.avatar ? (
+                                    <img 
+                                      src={participant.avatar} 
+                                      alt={participant.name}
+                                      className="w-6 h-6 rounded-full mr-2"
+                                    />
+                                  ) : (
+                                    <div className="w-6 h-6 rounded-full bg-indigo-100 flex items-center justify-center mr-2">
+                                      <span className="text-xs text-indigo-600 font-semibold">
+                                        {participant.name.charAt(0)}
+                                      </span>
+                                    </div>
+                                  )}
+                                  <span className={participant.id === session.user?.id ? 'text-indigo-600 font-medium' : 'text-gray-700'}>
+                                    {participant.name}
+                                  </span>
+                                  {participant.id !== session.user?.id && activeConversation.isGroup && (
+                                    <button
+                                      onClick={() => handleRemoveParticipant(participant.id)}
+                                      className="ml-2 text-gray-400 hover:text-red-500"
+                                      title="Retirer"
+                                    >
+                                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        
                         <div className="flex items-center mt-1">
                           <div className={`w-2 h-2 rounded-full ${socketConnected ? 'bg-green-500 animate-pulse' : 'bg-red-500'} mr-2`}></div>
                           <p className="text-sm text-gray-500">
@@ -782,7 +1204,14 @@ export default function MessagesPage() {
 
                 {/* Messages */}
                 <div className="flex-1 overflow-y-auto p-6 bg-gray-50">
-                  {messages.length === 0 ? (
+                  {loading.messages ? (
+                    <div className="flex items-center justify-center h-full">
+                      <div className="text-center">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-4"></div>
+                        <p className="text-gray-600">Chargement des messages...</p>
+                      </div>
+                    </div>
+                  ) : messages.length === 0 ? (
                     <div className="text-center py-12">
                       <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-100 flex items-center justify-center">
                         <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -792,9 +1221,14 @@ export default function MessagesPage() {
                       <h3 className="text-lg font-medium text-gray-900 mb-2">
                         Aucun message dans cette conversation
                       </h3>
-                      <p className="text-gray-500">
+                      <p className="text-gray-500 mb-4">
                         Envoyez le premier message pour commencer !
                       </p>
+                      {activeConversation.participants && activeConversation.participants.length > 1 && (
+                        <p className="text-sm text-gray-400">
+                          Participants: {activeConversation.participants.map(p => p.name).join(', ')}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-6">
@@ -810,19 +1244,28 @@ export default function MessagesPage() {
                             {dateMessages.map((msg) => (
                               <div
                                 key={msg.id}
-                                className={`group flex ${msg.senderId === 'current' ? 'justify-end' : 'justify-start'}`}
+                                className={`group flex ${msg.senderId === session.user?.id ? 'justify-end' : 'justify-start'}`}
                               >
                                 <div className="relative">
                                   <div
                                     className={`max-w-xs lg:max-w-md px-4 py-3 rounded-2xl ${
-                                      msg.senderId === 'current'
+                                      msg.senderId === session.user?.id
                                         ? 'bg-indigo-600 text-white rounded-br-none'
                                         : 'bg-white border shadow-sm text-gray-900 rounded-bl-none'
                                     } ${msg.isDeleted ? 'opacity-60' : ''}`}
                                   >
-                                    {msg.senderId !== 'current' && (
-                                      <div className="text-xs font-semibold text-indigo-600 mb-1">
-                                        {msg.sender}
+                                    {msg.senderId !== session.user?.id && (
+                                      <div className="flex items-center mb-1">
+                                        {msg.senderAvatar && (
+                                          <img 
+                                            src={msg.senderAvatar} 
+                                            alt={msg.sender}
+                                            className="w-5 h-5 rounded-full mr-2"
+                                          />
+                                        )}
+                                        <div className="text-xs font-semibold text-indigo-600">
+                                          {msg.sender}
+                                        </div>
                                       </div>
                                     )}
                                     
@@ -835,20 +1278,23 @@ export default function MessagesPage() {
                                           onChange={(e) => setEditMessageContent(e.target.value)}
                                           onKeyPress={(e) => {
                                             if (e.key === 'Enter') {
-                                              handleSaveEdit(msg.id);
+                                              handleEditMessage(msg.id);
                                             }
                                           }}
                                           className="flex-1 bg-transparent border-b border-white/30 focus:outline-none"
                                         />
                                         <div className="flex space-x-2 ml-2">
                                           <button
-                                            onClick={() => handleSaveEdit(msg.id)}
+                                            onClick={() => handleEditMessage(msg.id)}
                                             className="text-xs bg-white/20 hover:bg-white/30 px-2 py-1 rounded"
                                           >
                                             ✓
                                           </button>
                                           <button
-                                            onClick={handleCancelEdit}
+                                            onClick={() => {
+                                              setEditingMessageId(null);
+                                              setEditMessageContent('');
+                                            }}
                                             className="text-xs bg-white/20 hover:bg-white/30 px-2 py-1 rounded"
                                           >
                                             ✗
@@ -861,7 +1307,7 @@ export default function MessagesPage() {
                                           {msg.isDeleted ? '🗑️ Ce message a été supprimé' : msg.content}
                                         </p>
                                         <div className="mt-2 flex justify-end items-center">
-                                          <span className={`text-xs ${msg.senderId === 'current' ? 'text-indigo-200' : 'text-gray-400'}`}>
+                                          <span className={`text-xs ${msg.senderId === session.user?.id ? 'text-indigo-200' : 'text-gray-400'}`}>
                                             {formatTime(msg.timestamp)}
                                             {msg.isEdited && ' (modifié)'}
                                           </span>
@@ -871,11 +1317,15 @@ export default function MessagesPage() {
                                   </div>
                                   
                                   {/* Boutons d'actions (CRUD) */}
-                                  {msg.senderId === 'current' && !msg.isDeleted && editingMessageId !== msg.id && (
+                                  {msg.senderId === session.user?.id && !msg.isDeleted && editingMessageId !== msg.id && (
                                     <div className="absolute right-0 top-0 -mr-8 opacity-0 group-hover:opacity-100 transition-opacity">
                                       <div className="flex flex-col space-y-1">
                                         <button
-                                          onClick={() => handleEditMessage(msg.id, msg.content)}
+                                          onClick={() => {
+                                            setEditingMessageId(msg.id);
+                                            setEditMessageContent(msg.content);
+                                            setTimeout(() => editInputRef.current?.focus(), 100);
+                                          }}
                                           className="p-1 bg-gray-100 hover:bg-gray-200 rounded"
                                           title="Modifier"
                                         >
@@ -884,12 +1334,21 @@ export default function MessagesPage() {
                                           </svg>
                                         </button>
                                         <button
-                                          onClick={() => setShowDeleteModal({ type: 'message', id: msg.id })}
+                                          onClick={() => setShowDeleteModal({ type: 'message', id: msg.id, deleteForAll: false })}
                                           className="p-1 bg-gray-100 hover:bg-red-100 rounded"
-                                          title="Supprimer"
+                                          title="Supprimer pour moi"
                                         >
                                           <svg className="w-3 h-3 text-gray-600 hover:text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                          </svg>
+                                        </button>
+                                        <button
+                                          onClick={() => setShowDeleteModal({ type: 'message', id: msg.id, deleteForAll: true })}
+                                          className="p-1 bg-gray-100 hover:bg-red-100 rounded"
+                                          title="Supprimer pour tous"
+                                        >
+                                          <svg className="w-3 h-3 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.698-.833-2.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" />
                                           </svg>
                                         </button>
                                       </div>
@@ -929,48 +1388,32 @@ export default function MessagesPage() {
                         onChange={(e) => setNewMessage(e.target.value)}
                         placeholder={socketConnected ? "Tapez votre message..." : "Connexion requise..."}
                         className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:opacity-50"
-                        disabled={!socketConnected}
+                        disabled={!socketConnected || loading.sending}
                       />
                     </div>
                     <button
                       type="submit"
-                      disabled={!newMessage.trim() || !socketConnected}
+                      disabled={!newMessage.trim() || !socketConnected || loading.sending}
                       className={`px-6 py-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 flex items-center ${
-                        !newMessage.trim() || !socketConnected
+                        !newMessage.trim() || !socketConnected || loading.sending
                           ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                           : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-md hover:shadow-lg'
                       }`}
                     >
-                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-                      </svg>
-                      <span className="ml-2">Envoyer</span>
+                      {loading.sending ? (
+                        <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
+                      ) : (
+                        <>
+                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                          </svg>
+                          <span className="ml-2">Envoyer</span>
+                        </>
+                      )}
                     </button>
                   </form>
                 </div>
               </>
-            ) : (
-              <div className="flex-1 flex items-center justify-center bg-gray-50">
-                <div className="text-center max-w-md">
-                  <div className="w-24 h-24 mx-auto mb-6 rounded-full bg-gradient-to-br from-indigo-100 to-purple-100 flex items-center justify-center">
-                    <svg className="w-12 h-12 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                    </svg>
-                  </div>
-                  <h2 className="text-2xl font-bold text-gray-900 mb-3">
-                    Sélectionnez une conversation
-                  </h2>
-                  <p className="text-gray-600 mb-6">
-                    Créez ou sélectionnez une conversation pour commencer à discuter.
-                  </p>
-                  <button
-                    onClick={() => setShowConversationModal(true)}
-                    className="w-full bg-indigo-600 text-white py-3 rounded-lg hover:bg-indigo-700 transition duration-200 font-medium"
-                  >
-                    Créer une conversation
-                  </button>
-                </div>
-              </div>
             )}
           </div>
         </div>

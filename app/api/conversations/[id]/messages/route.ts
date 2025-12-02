@@ -1,59 +1,67 @@
-// app/api/conversations/[id]/messages/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
-// GET - Récupérer les messages d'une conversation
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> } // params est une Promise
 ) {
   try {
     const session = await getServerSession(authOptions);
     
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        { error: 'Non autorisé' },
-        { status: 401 }
-      );
+    if (!session?.user?.email) {
+      return NextResponse.json({ error: 'Non autorisé' }, { status: 401 });
     }
 
-    const conversationId = params.id;
+    // Attendre params avant d'accéder à ses propriétés
+    const { id: conversationId } = await params; // <-- CORRECTION ICI
+    
+    const searchParams = request.nextUrl.searchParams;
+    const limit = parseInt(searchParams.get('limit') || '50');
+    const before = searchParams.get('before');
 
-    // Vérifier que l'utilisateur participe à la conversation
+    const currentUser = await prisma.user.findUnique({
+      where: { email: session.user.email }
+    });
+
+    if (!currentUser) {
+      return NextResponse.json({ error: 'Utilisateur non trouvé' }, { status: 404 });
+    }
+
+    // Vérifier que l'utilisateur fait partie de la conversation
     const participant = await prisma.conversationParticipant.findUnique({
       where: {
         userId_conversationId: {
-          userId: session.user.id,
-          conversationId
+          userId: currentUser.id,
+          conversationId: conversationId // <-- Utilisez la variable déstructurée
         }
       }
     });
 
     if (!participant) {
-      return NextResponse.json(
-        { error: 'Accès non autorisé' },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: 'Accès non autorisé' }, { status: 403 });
     }
 
-    const { searchParams } = new URL(request.url);
-    const cursor = searchParams.get('cursor');
-    const limit = parseInt(searchParams.get('limit') || '50');
-
+    // Récupérer les messages
     const messages = await prisma.message.findMany({
       where: {
-        conversationId,
+        conversationId: conversationId, // <-- Utilisez la variable
         isDeleted: false,
-        deletedForAll: false
+        ...(before ? { createdAt: { lt: new Date(before) } } : {})
       },
       include: {
         sender: {
           select: {
             id: true,
             name: true,
+            email: true,
             image: true
+          }
+        },
+        seenBy: {
+          where: {
+            userId: currentUser.id
           }
         },
         reactions: {
@@ -61,116 +69,117 @@ export async function GET(
             user: {
               select: {
                 id: true,
-                name: true
-              }
-            }
-          }
-        },
-        seenBy: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                name: true
+                name: true,
+                image: true
               }
             }
           }
         }
       },
-      take: limit,
-      skip: cursor ? 1 : 0,
-      cursor: cursor ? { id: cursor } : undefined,
       orderBy: {
         createdAt: 'desc'
-      }
+      },
+      take: limit
     });
 
-    // Marquer les messages comme vus
-    const unreadMessages = messages.filter(
-      message => message.senderId !== session.user.id &&
-      !message.seenBy.some(seen => seen.userId === session.user.id)
-    );
-
+    // Marquer les messages comme lus
+    const unreadMessages = messages.filter(msg => msg.seenBy.length === 0);
+    
     if (unreadMessages.length > 0) {
       await prisma.messageSeen.createMany({
-        data: unreadMessages.map(message => ({
-          messageId: message.id,
-          userId: session.user.id
+        data: unreadMessages.map(msg => ({
+          messageId: msg.id,
+          userId: currentUser.id
         }))
       });
     }
 
-    // Mettre à jour le lastSeenAt du participant
-    await prisma.conversationParticipant.update({
-      where: {
-        id: participant.id
-      },
-      data: {
-        lastSeenAt: new Date()
-      }
+    // Formater les messages
+    const formattedMessages = messages.reverse().map(msg => ({
+      id: msg.id,
+      content: msg.content,
+      sender: msg.sender.name || 'Utilisateur',
+      senderId: msg.senderId,
+      senderAvatar: msg.sender.image,
+      timestamp: msg.createdAt.toISOString(),
+      roomId: msg.conversationId,
+      isEdited: msg.isEdited,
+      isDeleted: msg.isDeleted,
+      fileUrl: msg.fileUrl,
+      fileName: msg.fileName,
+      fileSize: msg.fileSize,
+      contentType: msg.contentType,
+      reactions: msg.reactions.map(r => ({
+        emoji: r.emoji,
+        user: r.user
+      })),
+      seen: msg.seenBy.length > 0
+    }));
+
+    return NextResponse.json({ 
+      success: true, 
+      messages: formattedMessages,
+      hasMore: messages.length === limit
     });
 
-    return NextResponse.json({
-      messages: messages.reverse(), // Du plus ancien au plus récent
-      nextCursor: messages.length === limit ? messages[messages.length - 1].id : null
-    });
   } catch (error) {
-    console.error('Erreur GET messages:', error);
+    console.error('Erreur lors de la récupération des messages:', error);
     return NextResponse.json(
-      { error: 'Erreur serveur' },
+      { error: 'Erreur serveur' }, 
       { status: 500 }
     );
   }
 }
 
-// POST - Envoyer un message
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> } // params est une Promise
 ) {
   try {
     const session = await getServerSession(authOptions);
     
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        { error: 'Non autorisé' },
-        { status: 401 }
-      );
+    if (!session?.user?.email) {
+      return NextResponse.json({ error: 'Non autorisé' }, { status: 401 });
     }
 
-    const conversationId = params.id;
-    const { content, contentType = 'text', fileUrl, fileName, fileSize } = await request.json();
+    // Attendre params avant d'accéder à ses propriétés
+    const { id: conversationId } = await params; // <-- CORRECTION ICI
+    
+    const body = await request.json();
+    const { content, fileUrl, fileName, fileSize, contentType = 'text' } = body;
 
     if (!content?.trim() && !fileUrl) {
-      return NextResponse.json(
-        { error: 'Contenu requis' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Message vide' }, { status: 400 });
     }
 
-    // Vérifier que l'utilisateur participe à la conversation
+    const currentUser = await prisma.user.findUnique({
+      where: { email: session.user.email }
+    });
+
+    if (!currentUser) {
+      return NextResponse.json({ error: 'Utilisateur non trouvé' }, { status: 404 });
+    }
+
+    // Vérifier que l'utilisateur fait partie de la conversation
     const participant = await prisma.conversationParticipant.findUnique({
       where: {
         userId_conversationId: {
-          userId: session.user.id,
-          conversationId
+          userId: currentUser.id,
+          conversationId: conversationId // <-- Utilisez la variable déstructurée
         }
       }
     });
 
     if (!participant) {
-      return NextResponse.json(
-        { error: 'Accès non autorisé' },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: 'Accès non autorisé' }, { status: 403 });
     }
 
     // Créer le message
     const message = await prisma.message.create({
       data: {
-        conversationId,
-        senderId: session.user.id,
-        content: content || '',
+        conversationId: conversationId, // <-- Utilisez la variable
+        senderId: currentUser.id,
+        content: content?.trim() || '',
         contentType,
         fileUrl,
         fileName,
@@ -181,6 +190,7 @@ export async function POST(
           select: {
             id: true,
             name: true,
+            email: true,
             image: true
           }
         }
@@ -192,16 +202,38 @@ export async function POST(
       where: { id: conversationId },
       data: {
         lastMessageId: message.id,
-        lastMessageAt: new Date(),
-        updatedAt: new Date()
+        lastMessageAt: new Date()
       }
     });
 
-    return NextResponse.json(message, { status: 201 });
+    // Marquer le message comme lu par l'expéditeur
+    await prisma.messageSeen.create({
+      data: {
+        messageId: message.id,
+        userId: currentUser.id
+      }
+    });
+
+    return NextResponse.json({ 
+      success: true, 
+      message: {
+        id: message.id,
+        content: message.content,
+        sender: message.sender.name || 'Utilisateur',
+        senderId: message.senderId,
+        senderAvatar: message.sender.image,
+        timestamp: message.createdAt.toISOString(),
+        roomId: message.conversationId,
+        fileUrl: message.fileUrl,
+        fileName: message.fileName,
+        contentType: message.contentType
+      }
+    }, { status: 201 });
+
   } catch (error) {
-    console.error('Erreur POST message:', error);
+    console.error('Erreur lors de l\'envoi du message:', error);
     return NextResponse.json(
-      { error: 'Erreur serveur' },
+      { error: 'Erreur serveur' }, 
       { status: 500 }
     );
   }

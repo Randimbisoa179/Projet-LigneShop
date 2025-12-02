@@ -1,28 +1,50 @@
-// app/api/conversations/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
-// GET - Liste des conversations de l'utilisateur
 export async function GET(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
     
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        { error: 'Non autorisé' },
-        { status: 401 }
-      );
+    if (!session?.user?.email) {
+      return NextResponse.json({ error: 'Non autorisé' }, { status: 401 });
     }
 
+    const searchParams = request.nextUrl.searchParams;
+    const search = searchParams.get('search') || '';
+    const limit = parseInt(searchParams.get('limit') || '50');
+    const offset = parseInt(searchParams.get('offset') || '0');
+
+    // Récupérer l'utilisateur connecté
+    const currentUser = await prisma.user.findUnique({
+      where: { email: session.user.email }
+    });
+
+    if (!currentUser) {
+      return NextResponse.json({ error: 'Utilisateur non trouvé' }, { status: 404 });
+    }
+
+    // Récupérer les conversations de l'utilisateur
     const conversations = await prisma.conversation.findMany({
       where: {
         participants: {
           some: {
-            userId: session.user.id
+            userId: currentUser.id
           }
-        }
+        },
+        OR: search ? [
+          { name: { contains: search, mode: 'insensitive' } },
+          {
+            participants: {
+              some: {
+                user: {
+                  name: { contains: search, mode: 'insensitive' }
+                }
+              }
+            }
+          }
+        ] : undefined
       },
       include: {
         participants: {
@@ -37,30 +59,16 @@ export async function GET(request: NextRequest) {
             }
           }
         },
-        lastMessage: {
-          include: {
-            sender: {
-              select: {
-                id: true,
-                name: true,
-                image: true
-              }
-            }
-          }
-        },
+        lastMessage: true,
         _count: {
           select: {
             messages: {
               where: {
-                NOT: {
-                  seenBy: {
-                    some: {
-                      userId: session.user.id
-                    }
+                isDeleted: false,
+                seenBy: {
+                  none: {
+                    userId: currentUser.id
                   }
-                },
-                senderId: {
-                  not: session.user.id
                 }
               }
             }
@@ -69,98 +77,102 @@ export async function GET(request: NextRequest) {
       },
       orderBy: {
         lastMessageAt: 'desc'
-      }
+      },
+      take: limit,
+      skip: offset
     });
 
-    return NextResponse.json(conversations);
+    // Formater les données
+    const formattedConversations = conversations.map(conv => {
+      const otherParticipants = conv.participants
+        .filter(p => p.userId !== currentUser.id)
+        .map(p => p.user);
+
+      const unreadCount = conv._count?.messages || 0;
+
+      return {
+        id: conv.id,
+        name: conv.name || (otherParticipants.length === 1 
+          ? otherParticipants[0].name 
+          : otherParticipants.map(p => p.name).join(', ')),
+        isGroup: conv.isGroup,
+        lastMessage: conv.lastMessage?.content,
+        lastMessageAt: conv.lastMessageAt,
+        unreadCount,
+        participants: conv.participants.map(p => ({
+          userId: p.userId,
+          name: p.user.name || 'Utilisateur',
+          email: p.user.email,
+          avatar: p.user.image,
+          isAdmin: p.isAdmin,
+          lastSeenAt: p.lastSeenAt
+        })),
+        createdAt: conv.createdAt,
+        updatedAt: conv.updatedAt
+      };
+    });
+
+    return NextResponse.json({ 
+      success: true, 
+      conversations: formattedConversations,
+      total: conversations.length
+    });
+
   } catch (error) {
-    console.error('Erreur GET conversations:', error);
+    console.error('Erreur lors de la récupération des conversations:', error);
     return NextResponse.json(
-      { error: 'Erreur serveur' },
+      { error: 'Erreur serveur' }, 
       { status: 500 }
     );
   }
 }
 
-// POST - Créer une nouvelle conversation
 export async function POST(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
     
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        { error: 'Non autorisé' },
-        { status: 401 }
-      );
+    if (!session?.user?.email) {
+      return NextResponse.json({ error: 'Non autorisé' }, { status: 401 });
     }
 
-    const { participantIds, name, isGroup = false } = await request.json();
+    const body = await request.json();
+    const { name, participantIds } = body;
 
-    if (!participantIds || participantIds.length === 0) {
-      return NextResponse.json(
-        { error: 'Participants requis' },
-        { status: 400 }
-      );
+    if (!Array.isArray(participantIds) || participantIds.length === 0) {
+      return NextResponse.json({ error: 'Participants requis' }, { status: 400 });
     }
 
-    // Ajouter l'utilisateur courant aux participants
-    const allParticipantIds = [...new Set([session.user.id, ...participantIds])];
+    const currentUser = await prisma.user.findUnique({
+      where: { email: session.user.email }
+    });
 
-    // Pour les conversations privées (2 personnes), vérifier si elle existe déjà
-    if (!isGroup && allParticipantIds.length === 2) {
-      const existingConversation = await prisma.conversation.findFirst({
-        where: {
-          isGroup: false,
-          participants: {
-            every: {
-              userId: {
-                in: allParticipantIds
-              }
-            }
-          },
-          AND: [
-            {
-              participants: {
-                some: { userId: session.user.id }
-              }
-            },
-            {
-              participants: {
-                some: { userId: participantIds[0] }
-              }
-            }
-          ]
-        },
-        include: {
-          participants: {
-            include: {
-              user: {
-                select: {
-                  id: true,
-                  name: true,
-                  image: true
-                }
-              }
-            }
-          }
-        }
-      });
+    if (!currentUser) {
+      return NextResponse.json({ error: 'Utilisateur non trouvé' }, { status: 404 });
+    }
 
-      if (existingConversation) {
-        return NextResponse.json(existingConversation);
+    // Vérifier que les participants existent
+    const participants = await prisma.user.findMany({
+      where: {
+        id: { in: [...participantIds, currentUser.id] }
       }
+    });
+
+    if (participants.length !== participantIds.length + 1) {
+      return NextResponse.json({ error: 'Certains utilisateurs n\'existent pas' }, { status: 404 });
     }
 
     // Créer la conversation
     const conversation = await prisma.conversation.create({
       data: {
-        name,
-        isGroup,
+        name: name || null,
+        isGroup: participantIds.length > 1 || !!name,
         participants: {
-          create: allParticipantIds.map(userId => ({
-            userId,
-            isAdmin: userId === session.user.id && isGroup // Le créateur est admin
-          }))
+          create: [
+            ...participants.map(user => ({
+              userId: user.id,
+              isAdmin: user.id === currentUser.id
+            }))
+          ]
         }
       },
       include: {
@@ -170,6 +182,7 @@ export async function POST(request: NextRequest) {
               select: {
                 id: true,
                 name: true,
+                email: true,
                 image: true
               }
             }
@@ -178,11 +191,26 @@ export async function POST(request: NextRequest) {
       }
     });
 
-    return NextResponse.json(conversation, { status: 201 });
+    return NextResponse.json({ 
+      success: true, 
+      conversation: {
+        id: conversation.id,
+        name: conversation.name,
+        isGroup: conversation.isGroup,
+        participants: conversation.participants.map(p => ({
+          userId: p.userId,
+          name: p.user.name || 'Utilisateur',
+          email: p.user.email,
+          avatar: p.user.image
+        })),
+        createdAt: conversation.createdAt
+      }
+    }, { status: 201 });
+
   } catch (error) {
-    console.error('Erreur POST conversation:', error);
+    console.error('Erreur lors de la création de conversation:', error);
     return NextResponse.json(
-      { error: 'Erreur serveur' },
+      { error: 'Erreur serveur' }, 
       { status: 500 }
     );
   }
