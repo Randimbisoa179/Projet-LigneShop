@@ -18,7 +18,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="fr" className='bg-white'>
+    <html lang="fr" className='bg-white '>
       <body className={inter.className}>
         <AuthProvider>
           <MessagingProvider>

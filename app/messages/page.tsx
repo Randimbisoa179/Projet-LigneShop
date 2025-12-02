@@ -586,7 +586,7 @@ export default function MessagesPage() {
   // Rendu conditionnel
   if (status === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+      <div className="flex items-center justify-center bg-gray-50">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
           <p className="text-gray-600">Chargement de la messagerie...</p>
@@ -601,7 +601,7 @@ export default function MessagesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="bg-white mx-auto">
       {/* Modal suppression */}
       {showDeleteModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -1009,6 +1009,8 @@ export default function MessagesPage() {
                         src={session.user.image} 
                         alt={session.user.name || 'Utilisateur'}
                         className="w-10 h-10 rounded-full"
+                         crossOrigin="anonymous"
+  referrerPolicy="no-referrer"
                       />
                     ) : (
                       <span className="text-indigo-600 font-semibold">
@@ -1081,6 +1083,8 @@ export default function MessagesPage() {
                             src={activeConversation.participants.find(p => p.id !== session.user?.id)?.avatar} 
                             alt={activeConversation.participants.find(p => p.id !== session.user?.id)?.name}
                             className="w-12 h-12 rounded-full"
+                             crossOrigin="anonymous"
+  referrerPolicy="no-referrer"
                           />
                         ) : (
                           <span className="text-indigo-600 font-semibold text-xl">
@@ -1161,6 +1165,8 @@ export default function MessagesPage() {
                                       src={participant.avatar} 
                                       alt={participant.name}
                                       className="w-6 h-6 rounded-full mr-2"
+                                       crossOrigin="anonymous"
+  referrerPolicy="no-referrer"
                                     />
                                   ) : (
                                     <div className="w-6 h-6 rounded-full bg-indigo-100 flex items-center justify-center mr-2">
