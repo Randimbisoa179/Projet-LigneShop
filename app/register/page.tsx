@@ -15,11 +15,12 @@ export default function Register() {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
 
-  const handleSubmit = async (e: React.FormEvent) => {
+ const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
     setError('')
 
+    // Validation
     if (password !== confirmPassword) {
       setError('Les mots de passe ne correspondent pas')
       setIsLoading(false)
@@ -33,23 +34,41 @@ export default function Register() {
     }
 
     try {
-      // Simulation d'inscription
-      console.log('Inscription:', { name, email, password })
+      // 1. Créer l'utilisateur via l'API
+      const registerResponse = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, password })
+      })
 
-      // Connexion automatique après inscription
-      const result = await signIn('credentials', {
+      const registerData = await registerResponse.json()
+
+      if (!registerResponse.ok) {
+        setError(registerData.error || 'Erreur lors de l\'inscription')
+        setIsLoading(false)
+        return
+      }
+
+      console.log('Inscription réussie:', registerData)
+
+      // 2. Connexion automatique après inscription
+      const signInResult = await signIn('credentials', {
         email,
         password,
         redirect: false,
       })
 
-      if (result?.error) {
-        setError("Erreur lors de l'inscription")
+      if (signInResult?.error) {
+        // Si la connexion automatique échoue, rediriger vers login
+        setError('Compte créé ! Veuillez vous connecter.')
+        router.push('/login?registered=true')
       } else {
+        // Redirection après connexion réussie
         router.push('/')
       }
-    } catch {
-      setError('Une erreur est survenue')
+    } catch (error) {
+      console.error('Erreur:', error)
+      setError('Une erreur est survenue lors de l\'inscription')
     } finally {
       setIsLoading(false)
     }

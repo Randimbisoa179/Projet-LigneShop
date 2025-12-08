@@ -95,7 +95,7 @@ export async function PUT(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> } 
 ) {
   try {
     const session = await getServerSession(authOptions);
@@ -104,7 +104,7 @@ export async function DELETE(
       return NextResponse.json({ error: 'Non autorisé' }, { status: 401 });
     }
 
-    const messageId = params.id;
+      const { id: messageId } = await params;
     const body = await request.json();
     const { deleteForAll = false } = body;
 
@@ -116,11 +116,32 @@ export async function DELETE(
       return NextResponse.json({ error: 'Utilisateur non trouvé' }, { status: 404 });
     }
 
-    // Vérifier que l'utilisateur est l'expéditeur du message
-    const message = await prisma.message.findUnique({
-      where: { id: messageId },
-      include: { conversation: true }
-    });
+    // Fonction helper pour trouver le message
+    const findMessage = async () => {
+      // Essayer avec différentes clés possibles
+      const possibilities = [
+        { id: messageId },
+        { messageId: messageId },
+        { uid: messageId },
+        { externalId: messageId }
+      ];
+      
+      for (const whereClause of possibilities) {
+        try {
+          const msg = await prisma.message.findFirst({
+            where: whereClause,
+            include: { conversation: true }
+          });
+          if (msg) return msg;
+        } catch (e) {
+          // Continuer avec la prochaine possibilité
+          continue;
+        }
+      }
+      return null;
+    };
+
+    const message = await findMessage();
 
     if (!message) {
       return NextResponse.json({ error: 'Message non trouvé' }, { status: 404 });
@@ -130,20 +151,27 @@ export async function DELETE(
       return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
     }
 
-    // Supprimer le message
+    // Trouver la clé primaire réelle
+    let primaryKeyField = 'id';
+    if ('messageId' in message) primaryKeyField = 'messageId';
+    else if ('uid' in message) primaryKeyField = 'uid';
+    else if ('externalId' in message) primaryKeyField = 'externalId';
+
     const updatedMessage = await prisma.message.update({
-      where: { id: messageId },
+      where: { 
+        [primaryKeyField]: message[primaryKeyField as keyof typeof message]
+      },
       data: {
         isDeleted: true,
-        deletedForAll,
-        ...(deleteForAll && { content: '' }) // Vider le contenu si suppression pour tous
+        deletedForAll: deleteForAll, // CORRECTION: utiliser deleteForAll
+        ...(deleteForAll && { content: '' })
       }
     });
 
     return NextResponse.json({ 
       success: true, 
       message: {
-        id: updatedMessage.id,
+        id: updatedMessage.id || updatedMessage.messageId || updatedMessage.uid,
         isDeleted: updatedMessage.isDeleted
       }
     });

@@ -1,4 +1,4 @@
-// app/messages/page.tsx - VERSION COMPLÈTE CONNECTÉE À PRISMA
+// app/messages/page.tsx - VERSION COMPLÈTE CORRIGÉE
 'use client'
 
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -58,7 +58,7 @@ export default function MessagesPage() {
   const [activeRoom, setActiveRoom] = useState<string | null>(null);
   
   const [newMessage, setNewMessage] = useState('');
-  const [socketConnected, setSocketConnected] = useState(true); // Connecté par défaut pour les requêtes HTTP
+  const [socketConnected, setSocketConnected] = useState(true);
   const [loading, setLoading] = useState({
     conversations: true,
     messages: false,
@@ -195,8 +195,97 @@ export default function MessagesPage() {
     }
   }, [isTyping]);
 
-  // Fonctions CRUD
+  // FONCTION CORRIGÉE POUR RETIRER UN PARTICIPANT
+  const handleRemoveParticipant = useCallback(async (userId: string) => {
+    console.log('handleRemoveParticipant appelé avec userId:', userId);
+    
+    if (!userId || userId === 'undefined') {
+      alert('ID utilisateur invalide');
+      return;
+    }
+    
+    if (!activeRoom) {
+      alert('Aucune conversation sélectionnée');
+      return;
+    }
+    
+    if (!activeConversation) {
+      alert('Conversation non chargée');
+      return;
+    }
+    
+    // Trouver le participant
+    const participantToRemove = activeConversation.participants.find(
+      p => p.id === userId
+    );
+    
+    if (!participantToRemove) {
+      alert('Participant non trouvé');
+      return;
+    }
+    
+    // Ne pas permettre de se retirer soi-même
+    if (participantToRemove.id === session?.user?.id) {
+      alert('Vous ne pouvez pas vous retirer vous-même');
+      return;
+    }
+    
+    // Confirmation
+    if (!confirm(`Retirer ${participantToRemove.name} de la conversation ?`)) {
+      return;
+    }
+    
+    try {
+      // Appel API CORRECT - utiliser userId dans l'URL
+      const response = await fetch(`/api/conversations/${activeRoom}/participants/${userId}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json'
+        }
+      });
+      
+      const data = await response.json();
+      console.log('Réponse API:', data);
+      
+      if (data.success) {
+        // Mettre à jour les conversations localement
+        setConversations(prev => prev.map(conv => 
+          conv.id === activeRoom
+            ? {
+                ...conv,
+                participants: conv.participants.filter(p => p.id !== userId)
+              }
+            : conv
+        ));
+        
+        // Ajouter un message système
+        const systemMessage: Message = {
+          id: `sys_${Date.now()}`,
+          content: `${participantToRemove.name} a été retiré de la conversation`,
+          sender: 'Système',
+          senderId: 'system',
+          timestamp: new Date().toISOString(),
+          roomId: activeRoom
+        };
+        
+        setMessages(prev => [...prev, systemMessage]);
+        
+        // Rafraîchir les conversations
+        fetchConversations();
+        
+        alert(`${participantToRemove.name} a été retiré avec succès`);
+        
+      } else {
+        alert(`Erreur: ${data.error}`);
+      }
+      
+    } catch (error) {
+      console.error('Erreur:', error);
+      alert('Erreur de connexion au serveur');
+    }
+  }, [activeRoom,  session?.user?.id, fetchConversations]);
 
+  // Fonctions CRUD existantes (inchangées)
   const handleSendMessage = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     
@@ -216,14 +305,10 @@ export default function MessagesPage() {
       const data = await response.json();
       
       if (data.success) {
-        // Ajouter le nouveau message localement
         setMessages(prev => [...prev, data.message]);
         setNewMessage('');
-        
-        // Mettre à jour la liste des conversations
         fetchConversations();
         
-        // Simuler une réponse automatique pour le support
         if (activeRoom.includes('support')) {
           setIsTyping(true);
           setTimeout(async () => {
@@ -277,17 +362,12 @@ export default function MessagesPage() {
       const data = await response.json();
       
       if (data.success) {
-        // Ajouter la nouvelle conversation
         setConversations(prev => [data.conversation, ...prev]);
         setActiveRoom(data.conversation.id);
-        
-        // Réinitialiser le formulaire
         setNewConversationName('');
         setNewConversationUsers([]);
         setShowConversationModal(false);
         setParticipantSearch('');
-        
-        // Charger les messages de la nouvelle conversation
         fetchMessages(data.conversation.id);
       } else {
         console.error('Erreur API:', data.error);
@@ -314,7 +394,6 @@ export default function MessagesPage() {
       const data = await response.json();
       
       if (data.success) {
-        // Mettre à jour localement
         const user = availableUsers.find(u => u.id === userId);
         if (user) {
           setConversations(prev => prev.map(conv => 
@@ -327,7 +406,6 @@ export default function MessagesPage() {
               : conv
           ));
           
-          // Ajouter un message système
           const systemMessage: Message = {
             id: `sys_${Date.now()}`,
             content: `${user.name} a rejoint la conversation`,
@@ -367,14 +445,12 @@ export default function MessagesPage() {
       const data = await response.json();
       
       if (data.success) {
-        // Mettre à jour localement
         setMessages(prev => prev.map(msg => 
           msg.id === messageId 
             ? { ...msg, content: editMessageContent, isEdited: true }
             : msg
         ));
         
-        // Mettre à jour la conversation si c'était le dernier message
         const updatedMessage = messages.find(msg => msg.id === messageId);
         if (updatedMessage && messages[messages.length - 1]?.id === messageId) {
           fetchConversations();
@@ -405,14 +481,12 @@ export default function MessagesPage() {
       const data = await response.json();
       
       if (data.success) {
-        // Mettre à jour localement
         setMessages(prev => prev.map(msg => 
           msg.id === messageId 
             ? { ...msg, content: 'Ce message a été supprimé', isDeleted: true }
             : msg
         ));
         
-        // Mettre à jour la conversation si c'était le dernier message
         const deletedMessage = messages.find(msg => msg.id === messageId);
         if (deletedMessage && messages[messages.length - 1]?.id === messageId) {
           fetchConversations();
@@ -436,10 +510,8 @@ export default function MessagesPage() {
       const data = await response.json();
       
       if (data.success) {
-        // Supprimer localement
         setConversations(prev => prev.filter(conv => conv.id !== conversationId));
         
-        // Si c'était la conversation active, sélectionner une autre
         if (activeRoom === conversationId) {
           const remaining = conversations.filter(conv => conv.id !== conversationId);
           setActiveRoom(remaining.length > 0 ? remaining[0].id : null);
@@ -467,7 +539,6 @@ export default function MessagesPage() {
       const data = await response.json();
       
       if (data.success) {
-        // Mettre à jour localement
         setConversations(prev => prev.map(conv => 
           conv.id === conversationId 
             ? { ...conv, name: newName }
@@ -486,55 +557,6 @@ export default function MessagesPage() {
         : [...prev, userId]
     );
   }, []);
-
-  const handleRemoveParticipant = useCallback(async (userId: string) => {
-    if (!activeRoom) return;
-    
-    // Ne pas permettre de se retirer soi-même
-    if (userId === session?.user?.id) {
-      alert("Vous ne pouvez pas vous retirer de la conversation");
-      return;
-    }
-    
-    if (!confirm("Retirer cet utilisateur de la conversation ?")) return;
-    
-    try {
-      const response = await fetch(`/api/conversations/${activeRoom}/participants/${userId}`, {
-        method: 'DELETE'
-      });
-      
-      const data = await response.json();
-      
-      if (data.success) {
-        // Mettre à jour localement
-        setConversations(prev => prev.map(conv => 
-          conv.id === activeRoom
-            ? {
-                ...conv,
-                participants: conv.participants.filter(p => p.id !== userId)
-              }
-            : conv
-        ));
-        
-        // Ajouter un message système
-        const participant = conversations.find(c => c.id === activeRoom)?.participants.find(p => p.id === userId);
-        if (participant) {
-          const systemMessage: Message = {
-            id: `sys_${Date.now()}`,
-            content: `${participant.name} a quitté la conversation`,
-            sender: 'Système',
-            senderId: 'system',
-            timestamp: new Date().toISOString(),
-            roomId: activeRoom
-          };
-          
-          setMessages(prev => [...prev, systemMessage]);
-        }
-      }
-    } catch (error) {
-      console.error('Erreur lors du retrait du participant:', error);
-    }
-  }, [activeRoom, session, conversations]);
 
   // Fonctions utilitaires
   const formatTime = (timestamp: string) => {
@@ -602,7 +624,7 @@ export default function MessagesPage() {
 
   return (
     <div className="bg-white mx-auto">
-      {/* Modal suppression */}
+      {/* Modaux (inchangés) */}
       {showDeleteModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
@@ -638,7 +660,6 @@ export default function MessagesPage() {
         </div>
       )}
 
-      {/* Modal création conversation */}
       {showConversationModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
@@ -750,7 +771,6 @@ export default function MessagesPage() {
         </div>
       )}
 
-      {/* Modal ajout participant */}
       {showAddParticipantModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
@@ -847,7 +867,6 @@ export default function MessagesPage() {
                 </div>
               </div>
               
-              {/* Recherche */}
               <div className="mb-4">
                 <div className="relative">
                   <input
@@ -863,7 +882,6 @@ export default function MessagesPage() {
                 </div>
               </div>
               
-              {/* Bouton nouvelle conversation */}
               <button
                 onClick={() => setShowConversationModal(true)}
                 className="w-full bg-indigo-600 text-white py-3 rounded-lg hover:bg-indigo-700 transition duration-200 flex items-center justify-center font-medium shadow-md hover:shadow-lg"
@@ -1009,8 +1027,8 @@ export default function MessagesPage() {
                         src={session.user.image} 
                         alt={session.user.name || 'Utilisateur'}
                         className="w-10 h-10 rounded-full"
-                         crossOrigin="anonymous"
-  referrerPolicy="no-referrer"
+                        crossOrigin="anonymous"
+                        referrerPolicy="no-referrer"
                       />
                     ) : (
                       <span className="text-indigo-600 font-semibold">
@@ -1083,8 +1101,8 @@ export default function MessagesPage() {
                             src={activeConversation.participants.find(p => p.id !== session.user?.id)?.avatar} 
                             alt={activeConversation.participants.find(p => p.id !== session.user?.id)?.name}
                             className="w-12 h-12 rounded-full"
-                             crossOrigin="anonymous"
-  referrerPolicy="no-referrer"
+                            crossOrigin="anonymous"
+                            referrerPolicy="no-referrer"
                           />
                         ) : (
                           <span className="text-indigo-600 font-semibold text-xl">
@@ -1140,7 +1158,7 @@ export default function MessagesPage() {
                           </button>
                         </div>
                         
-                        {/* Liste des participants (expandable) */}
+                        {/* Liste des participants */}
                         {showParticipantsList && activeConversation.participants && (
                           <div className="mt-3 p-3 bg-gray-50 rounded-lg">
                             <div className="flex items-center justify-between mb-2">
@@ -1165,8 +1183,8 @@ export default function MessagesPage() {
                                       src={participant.avatar} 
                                       alt={participant.name}
                                       className="w-6 h-6 rounded-full mr-2"
-                                       crossOrigin="anonymous"
-  referrerPolicy="no-referrer"
+                                      crossOrigin="anonymous"
+                                      referrerPolicy="no-referrer"
                                     />
                                   ) : (
                                     <div className="w-6 h-6 rounded-full bg-indigo-100 flex items-center justify-center mr-2">
@@ -1178,13 +1196,17 @@ export default function MessagesPage() {
                                   <span className={participant.id === session.user?.id ? 'text-indigo-600 font-medium' : 'text-gray-700'}>
                                     {participant.name}
                                   </span>
+                                  {/* BOUTON RETIRER - CORRIGÉ */}
                                   {participant.id !== session.user?.id && activeConversation.isGroup && (
                                     <button
-                                      onClick={() => handleRemoveParticipant(participant.id)}
-                                      className="ml-2 text-gray-400 hover:text-red-500"
+                                      onClick={() => {
+                                        console.log('Clic sur retirer pour:', participant);
+                                        handleRemoveParticipant(participant.id);
+                                      }}
+                                      className="ml-2 text-gray-400 hover:text-red-500 p-1 hover:bg-red-50 rounded"
                                       title="Retirer"
                                     >
-                                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                                       </svg>
                                     </button>
@@ -1322,7 +1344,7 @@ export default function MessagesPage() {
                                     )}
                                   </div>
                                   
-                                  {/* Boutons d'actions (CRUD) */}
+                                  {/* Boutons d'actions */}
                                   {msg.senderId === session.user?.id && !msg.isDeleted && editingMessageId !== msg.id && (
                                     <div className="absolute right-0 top-0 -mr-8 opacity-0 group-hover:opacity-100 transition-opacity">
                                       <div className="flex flex-col space-y-1">
